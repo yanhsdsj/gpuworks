@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"gpuworks.ai/gpuworks/internal/server/deploy"
 	"gpuworks.ai/gpuworks/internal/server/imagecatalog"
 	"gpuworks.ai/gpuworks/internal/server/inferencecatalog"
+	"gpuworks.ai/gpuworks/internal/server/messages"
 	"gpuworks.ai/gpuworks/internal/server/placement"
 	"gpuworks.ai/gpuworks/internal/server/planning"
 	"gpuworks.ai/gpuworks/internal/server/store"
@@ -132,7 +134,17 @@ func TestBuiltinSpecsLaunchUnderEverySupportedOption(t *testing.T) {
 			for _, option := range options {
 				combinations++
 				perOption[option.String()]++
-				if err := resolveOnSomePlacement(engine, vendor, spec, option, imageKV); err != nil {
+				err := resolveOnSomePlacement(engine, vendor, spec, option, imageKV)
+				// Omni 0.34 and later reject global sleep flags. Read the release
+				// floor so a catalog image upgrade keeps this regression covered.
+				if option.sleepable && slices.Contains(spec.Args, "--omni") && deploy.EngineVersionAtLeast(deploy.ImageEngineVersion("vllm-omni", spec.Image, ""), "0.34.0") {
+					var product *messages.ProductError
+					if !errors.As(err, &product) || product.Code() != messages.ErrorVLLMOmniGlobalSleep {
+						t.Errorf("%s %s: expected the Omni sleep refusal, got %v", where, option, err)
+					}
+					continue
+				}
+				if err != nil {
 					key := option.String() + ": " + refusalKey(err)
 					refusals[key] = append(refusals[key], where)
 				}
